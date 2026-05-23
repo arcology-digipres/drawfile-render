@@ -655,6 +655,11 @@ class spritefile:
 
     def read(self, file):
 
+        # Minimum valid sprite record: next(4) + name(12) + h_words(4) +
+        # v_lines(4) + first_bit(4) + last_bit(4) + image_off(4) +
+        # mask_off(4) + mode(4) = 44 bytes.
+        MIN_SPRITE_HEADER = 44
+
         file.seek(0, 2)
         size = file.tell()
         file.seek(0, 0)
@@ -670,6 +675,22 @@ class spritefile:
             name, data, next = self.read_details(file, offset)
 
             self.sprites[name] = data
+
+            if next == 0:
+                raise spritefile_error(
+                    'Corrupt sprite area: zero next-sprite offset at file offset %d.' % offset
+                )
+            if next < MIN_SPRITE_HEADER:
+                raise spritefile_error(
+                    'Corrupt sprite area: next-sprite offset %d is below minimum header size %d '
+                    '(at file offset %d).' % (next, MIN_SPRITE_HEADER, offset)
+                )
+            if offset + next > free:
+                raise spritefile_error(
+                    'Corrupt sprite area: next-sprite offset %d steps beyond free pointer '
+                    '(at file offset %d, free = %d).' % (next, offset, free)
+                )
+
             offset = offset + next
 
     def rgb2sprite(self, name):

@@ -254,29 +254,36 @@ def _collect_open_subpaths(path_elements: List[Dict]) -> List[Dict]:
     return result
 
 
-def _draw_triangle_cap(context: 'GraphicsContext', apex_x: float, apex_y: float,
-                       dir_x: float, dir_y: float,
+def _draw_triangle_cap(context: 'GraphicsContext', end_x: float, end_y: float,
+                       out_x: float, out_y: float,
                        cap_length_m: float, half_cap_width_m: float,
                        color: Sequence[float]) -> None:
     """
     Draw a filled triangular arrowhead cap as a standalone path.
 
-    The apex (tip) is at (apex_x, apex_y). dir_x/dir_y is the unit-vector pointing
-    FROM the apex outward (away from the path interior); the triangle base sits
-    cap_length_m behind the apex (toward the path interior).
-    All coordinates are in metres (Cairo space).
+    (end_x, end_y) is the line endpoint, where the centre of the triangle base
+    sits. out_x/out_y is the outward direction (away from the path interior);
+    the tip projects cap_length_m *beyond* the endpoint and the base spans
+    ±half_cap_width_m perpendicular to that direction.
+
+    This matches the RISC OS Draw convention, in which a triangular cap projects
+    beyond the end of the line (like a projecting square cap), with the cap width
+    and length measured in sixteenths of the line width. The base half-width is
+    (cap_width / 16) * line_width and the projection is (cap_length / 16) *
+    line_width, as implemented by reference DrawFile renderers (e.g. drawview's
+    drawTriangleCap()). All coordinates are in metres (Cairo space).
     """
-    length = math.sqrt(dir_x * dir_x + dir_y * dir_y)
-    if length < 1e-12:
+    mag = math.sqrt(out_x * out_x + out_y * out_y)
+    if mag < 1e-12:
         return
-    dx, dy = dir_x / length, dir_y / length
-    px, py = -dy, dx  # perpendicular unit vector
-    base_cx = apex_x - dx * cap_length_m
-    base_cy = apex_y - dy * cap_length_m
+    ox, oy = out_x / mag, out_y / mag
+    px, py = -oy, ox  # perpendicular unit vector
+    tip_x = end_x + ox * cap_length_m
+    tip_y = end_y + oy * cap_length_m
     context.begin_path()
-    context.move_to(x=apex_x, y=apex_y)
-    context.line_to(x=base_cx + px * half_cap_width_m, y=base_cy + py * half_cap_width_m)
-    context.line_to(x=base_cx - px * half_cap_width_m, y=base_cy - py * half_cap_width_m)
+    context.move_to(x=tip_x, y=tip_y)
+    context.line_to(x=end_x + px * half_cap_width_m, y=end_y + py * half_cap_width_m)
+    context.line_to(x=end_x - px * half_cap_width_m, y=end_y - py * half_cap_width_m)
     context.close_path()
     context.fill(color=color)
 
@@ -1130,12 +1137,17 @@ class DrawFileRender:
                 # when converting Draw-space direction to Cairo space.
                 if needs_triangle_caps and open_subpaths:
                     line_width_m: float = meta['outline_width'] * self.pixel
-                    half_cap_width_m: float = (meta['triangle_cap_width'] / 16.0) * line_width_m / 2.0
+                    # Cap width/length are in 1/16ths of the line width. The width
+                    # gives the half-width of the triangle base (distance from the
+                    # line centre to each base corner); the length is the distance
+                    # the tip projects beyond the line end. See _draw_triangle_cap().
+                    half_cap_width_m: float = (meta['triangle_cap_width'] / 16.0) * line_width_m
                     cap_length_m: float = (meta['triangle_cap_length'] / 16.0) * line_width_m
 
                     for sp in open_subpaths:
                         if start_cap == 3:
-                            # Outward direction at start = reverse of path direction
+                            # Outward direction at start = reverse of path direction.
+                            # dy is negated because y_pos() flips the Y axis.
                             _draw_triangle_cap(context,
                                                self.x_pos(sp['start_x']), self.y_pos(sp['start_y']),
                                                -sp['start_dx'], sp['start_dy'],
